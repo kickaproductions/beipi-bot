@@ -410,12 +410,18 @@ async function loadSettings(){
    }
   }
   for(const row of ownerRows){
-   const manager=await ruleManager(row);
+   let manager=await ruleManager(row);
    if(!manager)continue;
    const guild=manager.guild;
-   const liveRole=row.live_role_id
-    ? guild.roles.cache.get(row.live_role_id)||await guild.roles.fetch(row.live_role_id).catch(()=>null)
-    : null;
+   let liveRole=row.live_role_id?guild.roles.cache.get(row.live_role_id):null;
+   if(row.live_role_id&&!canManageDiscordRole(manager,guild,liveRole)){
+    const [freshMember,freshRole]=await Promise.all([
+     guild.members.fetch({user:manager.id,force:true}).catch(()=>null),
+     guild.roles.fetch(row.live_role_id,{force:true}).catch(()=>null),
+    ]);
+    if(freshMember)manager=freshMember;
+    liveRole=freshMember?freshRole:null;
+   }
    const allowed=canManageDiscordRole(manager,guild,liveRole);
    if(row.live_role_id&&!allowed){
     const reasons=[];
