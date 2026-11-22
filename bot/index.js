@@ -412,9 +412,23 @@ async function loadSettings(){
   for(const row of ownerRows){
    const manager=await ruleManager(row);
    if(!manager)continue;
-   const liveRole=manager.guild.roles.cache.get(row.live_role_id);
+   const guild=manager.guild;
+   const liveRole=row.live_role_id
+    ? guild.roles.cache.get(row.live_role_id)||await guild.roles.fetch(row.live_role_id).catch(()=>null)
+    : null;
+   const allowed=canManageDiscordRole(manager,guild,liveRole);
+   if(row.live_role_id&&!allowed){
+    const reasons=[];
+    if(!liveRole)reasons.push('Role missing from this Discord server');
+    if(liveRole?.managed)reasons.push('Role is managed by Discord or an integration');
+    if(liveRole&&!liveRole.editable)reasons.push('Bot cannot manage the role');
+    if(liveRole?.permissions.any(sensitiveRolePermissions))reasons.push('Role grants elevated permissions');
+    if(!manager.permissions.has(PermissionFlagsBits.ManageRoles))reasons.push('Linked member lacks Manage Roles');
+    if(liveRole&&manager.id!==guild.ownerId&&manager.roles.highest.comparePositionTo(liveRole)<=0)reasons.push('Role is at or above the linked member’s highest role');
+    await logActivity(row.guild_id,'role_error','warning','Personal live role skipped',reasons.join('. '),{roleId:row.live_role_id});
+   }
    const key=`${row.guild_id}:${discordByUser.get(row.user_id)}`,rules=nextOwnerSettings.get(key)||[];
-   rules.push({...row,live_role_id:canManageDiscordRole(manager,manager.guild,liveRole)?row.live_role_id:null});
+   rules.push({...row,live_role_id:allowed?row.live_role_id:null});
    nextOwnerSettings.set(key,rules);
   }
   settings.clear();
@@ -499,9 +513,9 @@ async function goLive(member,activity,rules=[],personal=[]){
   twitch:activity.twitchConfirmed===true,
  });
  const personalRules=personal.filter(rule=>rule.alert_channel_id);
- if(!community.length&&!personalRules.length)return;
+ if(!community.length&&!personal.length)return;
  try{
-  const liveRoles=new Map([...community,...personalRules].filter(rule=>rule.live_role_id).map(rule=>[rule.live_role_id,rule]));
+  const liveRoles=new Map([...community,...personal].filter(rule=>rule.live_role_id).map(rule=>[rule.live_role_id,rule]));
   for(const rule of liveRoles.values())await assignLiveRole(member,rule);
   const {data:existing,error:existingError}=await supabase.from('discord_live_events').select('source_key,channel_id').not('message_id','is',null).eq('guild_id',member.guild.id).eq('member_id',member.id);if(existingError)throw existingError;
   const existingKeys=new Set((existing||[]).map(row=>row.source_key));
