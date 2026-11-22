@@ -410,9 +410,11 @@ async function loadSettings(){
    }
   }
   for(const row of ownerRows){
-   if(!await ruleManager(row))continue;
+   const manager=await ruleManager(row);
+   if(!manager)continue;
+   const liveRole=manager.guild.roles.cache.get(row.live_role_id);
    const key=`${row.guild_id}:${discordByUser.get(row.user_id)}`,rules=nextOwnerSettings.get(key)||[];
-   rules.push(row);
+   rules.push({...row,live_role_id:canManageDiscordRole(manager,manager.guild,liveRole)?row.live_role_id:null});
    nextOwnerSettings.set(key,rules);
   }
   settings.clear();
@@ -499,7 +501,7 @@ async function goLive(member,activity,rules=[],personal=[]){
  const personalRules=personal.filter(rule=>rule.alert_channel_id);
  if(!community.length&&!personalRules.length)return;
  try{
-  const liveRoles=new Map(community.filter(rule=>rule.live_role_id).map(rule=>[rule.live_role_id,rule]));
+  const liveRoles=new Map([...community,...personalRules].filter(rule=>rule.live_role_id).map(rule=>[rule.live_role_id,rule]));
   for(const rule of liveRoles.values())await assignLiveRole(member,rule);
   const {data:existing,error:existingError}=await supabase.from('discord_live_events').select('source_key,channel_id').not('message_id','is',null).eq('guild_id',member.guild.id).eq('member_id',member.id);if(existingError)throw existingError;
   const existingKeys=new Set((existing||[]).map(row=>row.source_key));
@@ -541,7 +543,7 @@ async function goLive(member,activity,rules=[],personal=[]){
 async function finishLive(member,rules=[],personal=[]){
  try{
   const fresh=await member.guild.members.fetch(member.id).catch(()=>member);if(!canFinishLive(fresh))return;
-  for(const config of rules){if(!config.live_role_id)continue;const role=member.guild.roles.cache.get(config.live_role_id);if(role?.editable&&fresh.roles.cache.has(role.id)){
+  for(const config of [...rules,...personal]){if(!config.live_role_id)continue;const role=member.guild.roles.cache.get(config.live_role_id);if(role?.editable&&fresh.roles.cache.has(role.id)){
    await fresh.roles.remove(role,'B.E.I.P.I. detected the stream ended').catch(async error=>{
     console.warn('[roles]',error);
     await logActivity(member.guild.id,'role_error','warning','Could not remove the live role',
@@ -671,7 +673,9 @@ async function reconcileAll(){
     (twitchStatus?.activity&&Date.now()-twitchStatus.checkedAt<=90_000
      ? await guild.members.fetch(memberId).catch(()=>null)
      : null);
-   if(member&&!member.user.bot&&streamActivity(member))queueLive(member,settings.get(guildId)||[],personal);
+   if(!member||member.user.bot)continue;
+   if(streamActivity(member))queueLive(member,settings.get(guildId)||[],personal);
+   else if(personal.some(rule=>rule.live_role_id&&member.roles.cache.has(rule.live_role_id)))scheduleLiveCleanup(member);
   }
  }catch(error){console.error('[live-reconcile]',error)}
  finally{reconcileRunning=false}
