@@ -105,7 +105,8 @@ async function handleStreamConfirmation(interaction){
  const needsImmediateReply=choosingEditor||openingEditor;
  const status=action.endsWith('yes')?'confirmed':'cancelled';
  const editedContent=isEdit?interaction.fields.getTextInputValue('announcement').trim():null;
- if(isEdit&&!editedContent){await interaction.reply({content:'Enter a message before sending your answer.'});return}
+ const gameChange=isEdit&&status==='confirmed'?(interaction.fields.fields.get('game')?.value||'').trim():'';
+ if(isEdit&&!editedContent&&!gameChange){await interaction.reply({content:'Enter an announcement or a new game before sending.'});return}
  if(!needsImmediateReply)await interaction.deferUpdate();
  const {data:run,error:runError}=await supabase.from('stream_confirmation_runs').select('*').eq('stream_id',streamId).eq('discord_user_id',interaction.user.id).maybeSingle();
  if(runError||!run||run.dm_message_id!==interaction.message.id){
@@ -136,16 +137,28 @@ async function handleStreamConfirmation(interaction){
  const details=streamDetails(stream.note);
  const nextStream=status==='cancelled'&&editedContent===null?(await supabase.from('companion_items').select('title,due').eq('user_id',run.user_id).eq('kind','crew-stream').eq('done',false).gt('due',stream.due).order('due',{ascending:true}).limit(1).maybeSingle()).data:null;
  const template=status==='confirmed'?config.message_template:config.cancel_message_template||defaultCancellationMessage;
- const content=editedContent??renderConfirmationMessage(template,stream,details,config,nextStream);
+ const originalAnnouncement=renderConfirmationMessage(template,stream,details,config,nextStream);
+ const game=gameChange||details.game;
+ const content=gameChange&&(!editedContent||editedContent===originalAnnouncement)
+  ?renderConfirmationMessage(template,stream,{...details,game},config,nextStream)
+  :editedContent?.replaceAll('{game}',()=>game||stream.title)??originalAnnouncement;
  if(openingEditor){
   if(!canPost){await interaction.reply({content:'Discord posting is off for this schedule.'});return}
   const input=new TextInputBuilder().setCustomId('announcement').setLabel('Discord announcement for this stream').setStyle(TextInputStyle.Paragraph).setRequired(true).setMaxLength(2000);
   if(content)input.setValue(content);
-  const modal=new ModalBuilder().setCustomId(interaction.customId).setTitle(status==='confirmed'?'Send confirmation':'Send cancellation').addComponents(new ActionRowBuilder().addComponents(input));
+  const modal=new ModalBuilder().setCustomId(interaction.customId).setTitle(status==='confirmed'?'Edit stream confirmation':'Send cancellation');
+  if(status==='confirmed'){
+   const gameInput=new TextInputBuilder().setCustomId('game').setLabel('Change game (optional)').setStyle(TextInputStyle.Short)
+    .setRequired(false).setMaxLength(200).setPlaceholder(details.game.slice(0,100)||'Leave blank to keep the scheduled game');
+   modal.addComponents(new ActionRowBuilder().addComponents(gameInput));
+   input.setRequired(false).setLabel('Announcement (optional to edit)').setPlaceholder('Use {game} to insert the updated game in your text.');
+  }
+  modal.addComponents(new ActionRowBuilder().addComponents(input));
   await interaction.showModal(modal);
   return;
  }
  if(isEdit&&!canPost){await interaction.followUp({content:'Discord posting is off. Use the original buttons to answer privately.'});return}
+ if(isEdit&&(!content||content.length>2000)){await interaction.followUp({content:'The announcement must be between 1 and 2,000 characters after inserting the game.'});return}
  const respondedAt=new Date().toISOString();
  const {data:updated,error:updateError}=await supabase.from('stream_confirmation_runs').update({status:'claiming',updated_at:respondedAt}).eq('id',run.id).eq('status','pending').select('id').maybeSingle();
  if(updateError||!updated){await interaction.followUp({content:'That answer could not be saved. If it’s still pending, try again.'});return}
@@ -167,6 +180,14 @@ async function handleStreamConfirmation(interaction){
    const {data:file,error:fileError}=await supabase.storage.from('discord-banners').download(banner.storage_path);
    if(fileError||!file)throw new Error('The schedule banner could not be loaded. Please try again.');
    files.push({data:Buffer.from(await file.arrayBuffer()),name:banner.file_name,contentType:banner.mime_type});
+  }
+  if(gameChange&&gameChange!==details.game){
+   let savedDetails;
+   try{savedDetails=JSON.parse(stream.note)}catch{}
+   const note=JSON.stringify({...(savedDetails?.v===1?savedDetails:{v:1,...details}),game});
+   const {data:saved,error:saveError}=await supabase.from('companion_items').update({note})
+    .eq('id',streamId).eq('user_id',run.user_id).eq('kind','crew-stream').eq('note',stream.note).select('id').maybeSingle();
+   if(saveError||!saved)throw new Error('The scheduled game could not be saved. Reopen the editor and try again.');
   }
   const message=await client.rest.post(Routes.channelMessages(config.channel_id),{body:{content,allowed_mentions:{parse:[],roles:config.role_id?[config.role_id]:[]}},files});
   if(!message?.id)throw new Error('Discord did not return a message ID.');
