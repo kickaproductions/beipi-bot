@@ -531,7 +531,7 @@ async function goLive(member,activity,rules=[],personal=[]){
   const targets=[];
   for(const rule of community){
    const sourceKey=`community:${rule.id}`;
-   if(!usePersonal)targets.push({sourceKey,channelId:rule.alert_channel_id,template:rule.creator_message_template||creatorDefault,roleIds:rule.mention_role_ids||[]});
+   if(!usePersonal&&rule.alert_channel_id)targets.push({sourceKey,channelId:rule.alert_channel_id,template:rule.creator_message_template||creatorDefault,roleIds:rule.mention_role_ids||[]});
   }
   // Settings can change mid-stream. Keep the already-announced stream on its original route.
   if(!hasCommunityAlert||hasPersonalAlert){
