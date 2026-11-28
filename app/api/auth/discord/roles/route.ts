@@ -11,18 +11,20 @@ type GuildMember={roles:string[]};
 
 export async function GET(request:NextRequest){
   const guildId=request.nextUrl.searchParams.get('guildId');
-  const mentionOnly=request.nextUrl.searchParams.get('purpose')==='mention';
+  const purpose=request.nextUrl.searchParams.get('purpose');
+  const mentionOnly=purpose==='mention';
   if(!guildId)return NextResponse.json({error:'Choose a Discord server first.'},{status:400});
   const cookieSession=request.cookies.get(DISCORD_SESSION_COOKIE)?.value;
   const selected=await selectDiscordSession(cookieSession);
   if(!selected)return NextResponse.json({error:'Connect Discord before choosing roles.'},{status:401});
   try{
-    const {response:guildResponse,encrypted}=await fetchDiscordGuildsWithRefresh(selected);
+    const {response:guildResponse,encrypted,session}=await fetchDiscordGuildsWithRefresh(selected);
     if(guildResponse.status===401)throw new Error('Discord account access expired. Reconnect Discord and try again.');
     if(guildResponse.status===429)throw new Error('Discord is temporarily limiting requests. Wait a few seconds, then choose the server again.');
     if(!guildResponse.ok)throw new Error('Discord could not check your server access right now.');
     const guilds=await guildResponse.json() as DiscordGuild[];
-    if(!guilds.some(g=>g.id===guildId&&hasDiscordGuildPermissions(g)))return NextResponse.json({error:'You do not manage that Discord server.'},{status:403});
+    const guild=guilds.find(g=>g.id===guildId);
+    if(!guild||!hasDiscordGuildPermissions(guild))return NextResponse.json({error:'You do not manage that Discord server.'},{status:403});
     const token=process.env.DISCORD_BOT_TOKEN;
     if(!token)return NextResponse.json({error:'B.E.I.P.I.’s Discord bot token has not been added to Vercel yet.'},{status:503});
     const headers={Authorization:`Bot ${token}`};
@@ -43,7 +45,21 @@ export async function GET(request:NextRequest){
     if(!memberResponse.ok)throw new Error('B.E.I.P.I. could not check her role position.');
     const member=await memberResponse.json() as GuildMember;
     const botTop=highestDiscordRole(roles,member.roles);
-    const roleOptions=roles.map(role=>({...roleOption(role),assignmentRestriction:roleAssignmentRestriction(role,guildId,botTop)}));
+    let memberTop:DiscordRole|undefined;
+    if(purpose==='personal-live'&&!guild.owner&&hasDiscordGuildPermissions(guild,ManageRoles)){
+      const authorResponse=await fetch(`https://discord.com/api/guilds/${guildId}/members/${session.user.id}`,{headers,cache:'no-store'});
+      if(!authorResponse.ok)throw new Error('Discord could not check your role position.');
+      const author=await authorResponse.json() as GuildMember;
+      memberTop=highestDiscordRole(roles,author.roles);
+    }
+    const roleOptions=roles.map(role=>{
+      let assignmentRestriction=roleAssignmentRestriction(role,guildId,botTop);
+      if(!assignmentRestriction&&purpose==='personal-live'&&!guild.owner){
+        if(!hasDiscordGuildPermissions(guild,ManageRoles))assignmentRestriction='Your account needs Manage Roles';
+        else if(!memberTop||compareDiscordRoles(role,memberTop)>=0)assignmentRestriction='At or above your highest role';
+      }
+      return {...roleOption(role),assignmentRestriction};
+    });
     const response=NextResponse.json({roles:roleOptions,botRoleReady:Boolean(botTop)},{headers:{'Cache-Control':'no-store'}});setDiscordSessionCookie(response,encrypted);return response;
   }catch(error){return NextResponse.json({error:error instanceof Error?error.message:'Discord roles could not be loaded.'},{status:502})}
 }
