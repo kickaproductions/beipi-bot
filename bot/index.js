@@ -8,7 +8,7 @@ for(const name of required)if(!process.env[name])throw new Error(`${name} is req
 if(!discordToken)throw new Error('DISCORD_BOT_TOKEN or DISCORD_TOKEN is required.');
 
 const supabase=createClient(process.env.SUPABASE_URL,process.env.SUPABASE_SERVICE_ROLE_KEY,{auth:{persistSession:false,autoRefreshToken:false}});
-const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildMembers,GatewayIntentBits.GuildPresences,GatewayIntentBits.GuildMessages,GatewayIntentBits.GuildMessageReactions,GatewayIntentBits.DirectMessages],partials:[Partials.Message,Partials.Channel,Partials.Reaction]});
+const client=new Client({intents:[GatewayIntentBits.Guilds,GatewayIntentBits.GuildMembers,GatewayIntentBits.GuildPresences,GatewayIntentBits.GuildMessages,GatewayIntentBits.GuildMessageReactions,GatewayIntentBits.DirectMessages],partials:[Partials.Message,Partials.Channel,Partials.Reaction,Partials.User]});
 const settings=new Map();const ownerSettings=new Map();const pendingOffline=new Map();const memberQueues=new Map();const activityCooldown=new Map();const activityCleanup=new Map();let confirmationPollRunning=false;let liveCleanupRunning=false;
 const twitchByMember=new Map();
 let twitchWatchByGuild=new Map();
@@ -632,8 +632,11 @@ function queueLive(member,rules,personal){
  });
 }
 
-async function findLiveTwitchMembers(guild,liveMemberIds){
- const ids=liveMemberIds.filter(id=>!guild.members.cache.has(id)&&!missingTwitchMembers.has(`${guild.id}:${id}`));
+async function findLiveMembers(guild,liveMemberIds){
+ const ids=[...new Set(liveMemberIds)].filter(id=>{
+  const member=guild.members.cache.get(id);
+  return (!member||member.partial)&&!missingTwitchMembers.has(`${guild.id}:${id}`);
+ });
  const markMissing=id=>missingTwitchMembers.set(`${guild.id}:${id}`,Date.now()+5*60_000);
  for(let offset=0;offset<ids.length;offset+=100){
   const batch=ids.slice(offset,offset+100);
@@ -643,7 +646,7 @@ async function findLiveTwitchMembers(guild,liveMemberIds){
     for(const id of batch)if(!found.has(id))markMissing(id);
     continue;
    }catch(error){
-    console.warn('[twitch-members-batch]',guild.id,error.message);
+    console.warn('[live-members-batch]',guild.id,error.message);
    }
   }
   // Resolve individual members through Discord REST when a gateway batch is unavailable.
@@ -651,7 +654,7 @@ async function findLiveTwitchMembers(guild,liveMemberIds){
    await Promise.all(batch.slice(index,index+5).map(async id=>{
     try{await guild.members.fetch(id)}catch(error){
      if(Number(error.code)===10007)markMissing(id);
-     else console.warn('[twitch-member]',guild.id,error.message);
+     else console.warn('[live-member]',guild.id,error.message);
     }
    }));
   }
@@ -676,10 +679,15 @@ async function reconcileAll(){
    if(!guild?.available)continue;
    const watched=[...(twitchWatchByGuild.get(guildId)||[])].filter(([memberId])=>!twitchByMember.has(memberId));
    const watchedLiveIds=watched.filter(isLive).map(([memberId])=>memberId);
-   await findLiveTwitchMembers(guild,[...liveMemberIds,...watchedLiveIds]);
+   // Discord can report a stream before the member's roles are cached.
+   const discordLiveIds=[];
+   for(const presence of guild.presences.cache.values()){
+    if(presence.activities.some(activity=>activity.type===ActivityType.Streaming))discordLiveIds.push(presence.userId);
+   }
+   await findLiveMembers(guild,[...liveMemberIds,...watchedLiveIds,...discordLiveIds]);
    for(const member of guild.members.cache.values()){
     const key=`${guild.id}:${member.id}`;
-    if(member.user.bot||ownerSettings.has(key)||!matchingCommunityRules(member,rules).length)continue;
+    if(member.partial||member.user.bot||ownerSettings.has(key)||!matchingCommunityRules(member,rules).length)continue;
     if(streamActivity(member))queueLive(member,rules);
     else if(rules.some(rule=>rule.live_role_id&&member.roles.cache.has(rule.live_role_id)))scheduleLiveCleanup(member);
    }
@@ -703,7 +711,7 @@ async function reconcileAll(){
 
 client.on(Events.PresenceUpdate,(oldPresence,newPresence)=>{
  const member=newPresence.member;
- if(!member||member.user.bot)return;
+ if(!member||member.partial||member.user.bot)return;
  const key=`${newPresence.guild.id}:${member.id}`,rules=settings.get(newPresence.guild.id)||[],personal=ownerSettings.get(key);
  if(!personal&&!matchingCommunityRules(member,rules).length)return;
  const streaming=Boolean(streamActivity(member,newPresence));
