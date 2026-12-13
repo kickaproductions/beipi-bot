@@ -194,6 +194,7 @@ export default function Dashboard({ accountId = '', userName = 'Creator', initia
 
     const [discordDirty, setDiscordDirty] = useState(false);
     const [textSize, setTextSize] = useState(DEFAULT_TEXT_SIZE);
+    const [connectionCategory, setConnectionCategory] = useState<'Streaming' | 'Social Media'>('Streaming');
     const [view, setView] = useState<View>('Home'), [settingsTab, setSettingsTab] = useState<SettingsTab>('account'), [initialCrewSpace, setInitialCrewSpace] = useState(''), [crewInviteOpen, setCrewInviteOpen] = useState(false), [streamTab, setStreamTab] = useState<StreamTab>('overview'), [items, setItems] = useState<Item[]>([]), [loading, setLoading] = useState(true), [error, setError] = useState(''), [toast, setToast] = useState(''), [busy, setBusy] = useState(false), [dialog, setDialog] = useState<string | null>(null), [filter, setFilter] = useState('open'), [menu, setMenu] = useState(false), [focus, setFocus] = useState(false), [base, setBase] = useState<AppearanceBase>('dark'), [accent, setAccent] = useState<AppearanceAccent>('default'), [highContrast, setHighContrast] = useState(false), [reducedMotion, setReducedMotion] = useState(false), [underlineLinks, setUnderlineLinks] = useState(false), [preferencesLoaded, setPreferencesLoaded] = useState(false), [username, setUsername] = useState(initialUsername), [usernameDraft, setUsernameDraft] = useState(initialUsername), [usernameBusy, setUsernameBusy] = useState(false), [usernameError, setUsernameError] = useState(''), [identityName, setIdentityName] = useState(initialUsername || userName);
     const [contrastColour, setContrastColour] = useState<ContrastColour>('white');
     const dark = highContrast || base === 'dark';
@@ -569,23 +570,27 @@ export default function Dashboard({ accountId = '', userName = 'Creator', initia
  {streamTab === 'analytics' && <section className="card full analytics-empty"><span className="stat-icon lavender"><BarChart3 size={24}/></span><h2>Your analytics will live here.</h2><p>Once more streaming platforms are securely connected, B.E.I.P.I. will bring your recent stream performance together without making the page feel overwhelming.</p><div className="analytics-placeholders"><span /><span /><span /><span /><span /><span /></div><button className="outline" onClick={() => change('Connections')}>Manage connections <ArrowUpRight size={15}/></button></section>}</>}
  {view === 'Discord Setup' && <DiscordSetup onDirty={setDiscordDirty} popout={popout} previewIdentity={{name:identityName,twitchLogin:twitch.connected?twitch.user?.login:undefined}}/>}
  {view === 'Connections' && <><div className="notice"><Link2 size={20}/><div><strong>Connect the places where you create.</strong><p>Manage your Twitch, Discord, Google + YouTube and TikTok connections here.</p></div></div>
-    <details open>
-        <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: '1.15em', marginBottom: '14px' }}>Streaming Connections</summary>
-        <div className="platform-grid">
+    <div role="group" aria-label="Connection categories" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 12, marginBottom: 20 }}>
+        {(['Streaming', 'Social Media'] as const).map(category => (
+            <button key={category} type="button" aria-pressed={connectionCategory === category}
+                aria-controls="connection-grid" onClick={() => setConnectionCategory(category)}
+                className={connectionCategory === category ? 'primary' : 'outline'}
+                style={{ margin: 0, height: 'auto', padding: '14px 6px', whiteSpace: 'normal', fontSize: '1em', fontWeight: 700 }}>
+                {category} Connections
+            </button>
+        ))}
+    </div>
+    <div id="connection-grid" className="platform-grid" role="group" aria-label={connectionCategory + ' Connections'}>
+        {connectionCategory === 'Streaming' ? <>
             <section className="card platform"><span className="platform-icon twitch"><TwitchLogo /></span><span className={'status ' + (twitch.connected ? 'connected' : '')}>{twitchLoading ? 'Checking…' : twitch.connected ? 'Connected' : 'Not linked'}</span><h2>Twitch</h2><p>{twitch.connected ? <>Connected as <strong>{twitch.user?.displayName}</strong>. B.E.I.P.I. can recognise your Twitch channel.</> : 'Live alerts for PC, PlayStation and Xbox broadcasts.'}</p>{twitch.connected ? <button className="outline disconnect" disabled={busy} onClick={() => void disconnectTwitch()}>Disconnect Twitch</button> : <a className="outline platform-connect twitch-connect" href="/api/auth/twitch/start"><TwitchLogo /> Connect with Twitch</a>}<small>{twitch.connected ? `twitch.tv/${twitch.user?.login}` : 'Secure sign-in through Twitch'}</small></section>
             <section className="card platform"><span className="platform-icon youtube"><YouTubeLogo /></span><span className={'status ' + (google.connected ? 'connected' : '')}>{googleLoading ? 'Checking…' : google.connected ? 'Connected' : 'Not linked'}</span><h2>Google + YouTube</h2><p>{google.connected ? <>Signed in as <strong>{google.user?.name}</strong>. {google.channel ? <>YouTube channel <strong>{google.channel.title}</strong> is connected.</> : 'No YouTube channel was found on this Google account.'}</> : 'Sign in with Google and connect your YouTube channel with read-only access.'}</p>{google.connected ? <button className="outline disconnect" disabled={busy} onClick={() => void disconnectGoogle()}>Disconnect Google</button> : <a className="outline platform-connect google-connect" href="/api/auth/google/start"><span>G</span> Continue with Google</a>}<small>{google.connected ? (google.channel?.handle || google.user?.email) : 'B.E.I.P.I. cannot edit or delete videos'}</small></section>
             {futurePlatforms.filter(platform => platform.className === 'rtmp').map(platform => <section className="card platform" key={platform.name}><span className={'platform-icon ' + platform.className}>{platform.mark}</span><span className="status">Coming soon</span><h2>{platform.name}</h2><p>{platform.copy}</p><button className="outline" disabled>Connect {platform.name}</button><small>{platform.note}</small></section>)}
-        </div>
-    </details>
-
-    <details open>
-        <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: '1.15em', marginBottom: '14px' }}>Social Media Connections</summary>
-        <div className="platform-grid">
+        </> : <>
             <section className="card platform"><span className="platform-icon discord"><DiscordLogo /></span><span className={'status ' + (discord.connected ? 'connected' : '')}>{discordLoading ? 'Checking…' : discord.connected ? 'Connected' : 'Not linked'}</span><h2>Discord</h2><p>{discord.connected ? <>Connected as <strong>{discord.user?.displayName}</strong>. B.E.I.P.I. found {discord.guilds?.length ?? 0} server{(discord.guilds?.length ?? 0) === 1 ? '' : 's'} you can manage.</> : 'Link your Discord account and find the servers you manage.'}</p>{discord.connected ? <button className="outline disconnect" disabled={busy} onClick={() => void disconnectDiscord()}>Disconnect Discord</button> : <a className="outline platform-connect discord-connect" href="/api/auth/discord/start"><DiscordLogo /> Connect with Discord</a>}<small>{discord.connected ? `@${discord.user?.username}` : 'Secure sign-in through Discord'}</small></section>
             <TikTokConnection/>
             {futurePlatforms.filter(platform => platform.className !== 'rtmp').map(platform => <section className="card platform" key={platform.name}><span className={'platform-icon ' + platform.className}>{platform.mark}</span><span className="status">Coming soon</span><h2>{platform.name}</h2><p>{platform.copy}</p><button className="outline" disabled>Connect {platform.name}</button><small>{platform.note}</small></section>)}
-        </div>
-    </details>
+        </>}
+    </div>
 <section className="card full"><div className="card-heading"><h2>Saved channel references</h2><span className="subtle">Private to you</span></div>{items.some(i => i.kind === 'connection') ? rows(items.filter(i => i.kind === 'connection')) : <div className="empty"><Link2 size={26}/><h3>No channel references yet.</h3><p>Your connected accounts and saved channel notes will appear here.</p></div>}</section></>}
  {view === 'My Crew' && <MyCrew inviteOpen={crewInviteOpen} onInviteClose={() => setCrewInviteOpen(false)} initialSharedCreatorId={initialCrewSpace} items={items} busy={busy} streamingAccounts={{ twitch: twitch.connected ? twitch.user?.login || '' : '', twitchId: twitch.connected ? twitch.user?.id || '' : '', twitchDisplayName: twitch.connected ? twitch.user?.displayName || '' : '', twitchAvatarUrl: twitch.connected ? twitch.user?.profileImageUrl || '' : '', youtube: google.connected ? (google.channel?.handle || google.channel?.title || '') : '' }} onCreate={async (item) => request('POST', item)} onUpdate={async (id, item) => request('PATCH', { id, ...item })} onDelete={async (id) => { if (confirm('Delete this crew item?'))
             await request('DELETE', undefined, id); }} onSaved={setToast} onSharedItemApproved={refreshItemsAfterSharedApproval}/>} 
